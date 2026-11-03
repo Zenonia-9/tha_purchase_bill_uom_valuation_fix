@@ -219,7 +219,8 @@ class TestPurchaseBillUomValuation(AccountTestInvoicingCommon):
         row = preview["receipts"][0]
         self.assertEqual(row["status"], "eligible", row["reasons"])
         effect = preview["products"][0]
-        self.assertEqual(effect["closing"], {"quantity": 1680, "before": 628728, "after": 463680})
+        self.assertEqual(effect["closing"], {"quantity": 1680, "before": 628728,
+                                           "after": 463680, "native_after": 463680})
         # Exercise the actual JSON review-file round trip.
         preview = json.loads(json.dumps(preview, default=str))
         result = apply_preview(self.env, preview, [receipt.id])
@@ -388,3 +389,53 @@ class TestPurchaseBillUomValuation(AccountTestInvoicingCommon):
         self.assertEqual(receipt.value, 165600)
         self.assertEqual(outgoing.value, 165600)
         self.assertEqual(self.product.standard_price, 276)
+
+    def test_backdated_opening_does_not_hide_later_receipt(self):
+        self._cost()
+        order, receipt, bill = self._purchase(price=82801)
+        opening = self._stock_move(1680, "2026-08-31 06:00:00")
+        opening.value = 463680
+        self.env["product.value"].create({
+            "product_id": self.product.id, "company_id": self.env.company.id,
+            "date": "2026-09-18 06:00:00", "value": 276,
+        })
+        cost, value = self.product._run_avco()
+        self.assertAlmostEqual(value, 629282)
+        self.assertAlmostEqual(cost, 629282 / 2280)
+        self.assertGreater(cost, 276)
+
+    def test_all_cost_resets_precede_next_move(self):
+        self._cost()
+        opening = self._stock_move(1800, "2026-08-31 06:00:00")
+        opening.value = 4144662
+        for when, value in (("2026-09-18 06:00:00", 2302.59),
+                            ("2026-09-19 06:00:00", 267.98),
+                            ("2026-09-19 06:01:00", 2302.59)):
+            self.env["product.value"].create({
+                "product_id": self.product.id, "company_id": self.env.company.id,
+                "date": when, "value": value,
+            })
+        receipt = self._stock_move(1500, "2026-09-21 06:00:00")
+        receipt.value = 3434287
+        self._stock_move(480, "2026-09-30 06:00:00", outgoing=True)
+        later = self._stock_move(900, "2026-10-12 06:00:00")
+        later.value = 2097616.5
+        expected = (4144662 + 3434287) * (2820 / 3300) + 2097616.5
+        cost, value = self.product._run_avco()
+        self.assertAlmostEqual(value, expected)
+        self.assertAlmostEqual(cost, expected / 3720)
+
+    def test_repair_checks_stored_cost_at_field_precision(self):
+        self._cost()
+        self._stock_move(1680, "2026-08-31 06:00:00")
+        order, receipt, bill = self._purchase(price=82801)
+        self._stock_move(600, "2026-09-30 06:00:00", outgoing=True)
+        receipt.value = 330650
+        preview = self._preview()
+        expected = preview["products"][0]["current_cost_after"]
+        self.assertNotEqual(expected, round(expected, 2))
+        apply_preview(self.env, preview, [receipt.id])
+        self.assertEqual(receipt.value, 165602)
+        self.assertEqual(self.product.standard_price,
+                         self.product._fields["standard_price"].convert_to_cache(expected, self.product))
+        self.assertAlmostEqual(self.product._run_avco()[0], expected)

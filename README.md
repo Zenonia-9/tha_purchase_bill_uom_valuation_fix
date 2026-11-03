@@ -158,10 +158,18 @@ current-cost mismatch also rolls back application rather than guessing.
 
 ### Verify and resume
 
+Version 19.0.1.0.6 also corrects two native AVCO chronology defects: the latest
+incoming move is selected by business date, and all manual cost resets before
+the next move are applied before that move. Manual records are preserved.
+The repair checks exact native AVCO separately from the rounded `standard_price`
+field. Its preview distinguishes stored move totals from unrounded native AVCO;
+currency rounding on outgoing moves is never fed back into subsequent AVCO.
+No historical repair runs during installation or upgrade.
+
 In a fresh shell/browser confirm each repaired receipt, September closing, later
 valuation and current product cost. For the supplied BC 0001 history the expected
 receipt is 165,600, post-receipt balance 629,280 / 2,280 Tests, and September
-closing 463,680 / 1,680 Tests, at 276 MMK per Test. These are conditional on the
+closing 461,748 / 1,673 Tests (including the 7-Test Machine issue), at 276 MMK per Test. These are conditional on the
 remaining history being valid. Reconcile accounting separately.
 
 Generate a new preview: repaired receipts should be `unchanged`. Reapplying an

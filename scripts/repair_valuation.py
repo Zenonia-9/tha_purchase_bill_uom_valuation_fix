@@ -213,14 +213,16 @@ def _replay(env, product, company, receipt_values, closing_at):
     if set(moves.mapped("date")) & set(manual.mapped("date")):
         reasons.append("manual cost and stock move share an ambiguous timestamp")
     old_qty = new_qty = old_value = new_value = 0.0
-    new_cost = 0.0
+    new_cost = native_value = 0.0
     closing = None
     first_changed = min((move.date for move in moves if move.id in receipt_values), default=None)
     for date, kind, record_id, record in sorted(events, key=lambda event: event[:3]):
         if closing is None and date >= closing_at:
-            closing = {"quantity": new_qty, "before": old_value, "after": new_value}
+            closing = {"quantity": new_qty, "before": old_value, "after": new_value,
+                       "native_after": native_value}
         if kind == 0:
             old_value, new_value = old_qty * record.value, new_qty * record.value
+            native_value = new_value
             new_cost = record.value
         else:
             quantity = record.quantity
@@ -231,7 +233,8 @@ def _replay(env, product, company, receipt_values, closing_at):
                 new_qty += quantity
                 old_value += before
                 new_value += after
-                new_cost = new_value / new_qty if new_qty else 0.0
+                native_value += after
+                new_cost = native_value / new_qty if new_qty else 0.0
             else:
                 # Preserve existing outgoing values before the first corrected receipt.
                 if first_changed and date >= first_changed:
@@ -240,6 +243,9 @@ def _replay(env, product, company, receipt_values, closing_at):
                 new_qty -= quantity
                 old_value -= before
                 new_value -= after
+                # Native AVCO consumes exact quantity * cost; stored move values
+                # are currency-rounded and must not feed rounding into later cost.
+                native_value -= quantity * new_cost
             if new_qty < -1e-7 or quantity < 0:
                 reasons.append("negative stock history")
             if company.currency_id.compare_amounts(before, after):
@@ -254,7 +260,8 @@ def _replay(env, product, company, receipt_values, closing_at):
                              "quantity": new_qty, "before": old_value, "after": new_value,
                              "avco_after": new_value / new_qty if new_qty else 0.0})
     if closing is None:
-        closing = {"quantity": new_qty, "before": old_value, "after": new_value}
+        closing = {"quantity": new_qty, "before": old_value, "after": new_value,
+                   "native_after": native_value}
     if abs(product.qty_available - new_qty) > 1e-7:
         reasons.append("history quantity does not reconcile with current on-hand")
     if abs(new_qty) < 1e-7 and abs(new_value) > company.currency_id.rounding:
@@ -263,6 +270,7 @@ def _replay(env, product, company, receipt_values, closing_at):
             "reasons": sorted(set(reasons)), "changes": changes, "timeline": timeline,
             "closing": closing, "current_quantity": new_qty,
             "current_value_before": old_value, "current_value_after": new_value,
+            "current_native_value_after": native_value,
             "current_cost_before": product.standard_price,
             # Native AVCO retains its last unit cost when an outgoing move
             # consumes all stock. It does not reset the product cost to zero.
@@ -340,7 +348,12 @@ def apply_preview(env, preview, move_ids):
         products._update_standard_price()
         for effect in effects:
             product = env["product.product"].browse(effect["product_id"])
-            if abs(product.standard_price - effect["current_cost_after"]) > 1e-6:
+            expected_cost = product._fields["standard_price"].convert_to_cache(
+                effect["current_cost_after"], product)
+            native_cost, native_value = product._run_avco()
+            if (product.standard_price != expected_cost
+                    or abs(native_cost - effect["current_cost_after"]) > 1e-6
+                    or company.currency_id.compare_amounts(native_value, effect["current_native_value_after"])):
                 raise ValueError("Native current AVCO differs from replay; all changes rolled back")
         after = build_preview(env, company.id, company.name, preview["start"], preview["end_exclusive"])
         if any(row["move_id"] in selected and row["status"] != "unchanged" for row in after["receipts"]):
