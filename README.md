@@ -166,6 +166,11 @@ field. Its preview distinguishes stored move totals from unrounded native AVCO;
 currency rounding on outgoing moves is never fed back into subsequent AVCO.
 No historical repair runs during installation or upgrade.
 
+Version 19.0.1.0.7 also keeps done zero-valued incoming inventory adjustments at
+their stored value in dated AVCO, rather than injecting a later product cost.
+Dated manual move overrides still take priority; purchase and other incoming
+source-document valuation retain native behavior.
+
 In a fresh shell/browser confirm each repaired receipt, September closing, later
 valuation and current product cost. For the supplied BC 0001 history the expected
 receipt is 165,600, post-receipt balance 629,280 / 2,280 Tests, and September

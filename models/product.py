@@ -49,7 +49,16 @@ class ProductProduct(models.Model):
                 values = values[1:]
             if move.is_in or move.is_dropship:
                 in_qty = move._get_valued_qty()
-                in_value = move._get_value(at_date=at_date) if at_date or move.is_dropship else move.value
+                in_value = move.value
+                if at_date or move.is_dropship:
+                    if (at_date and move.is_in and not in_value
+                            and move.location_id.usage == "inventory" and not move.purchase_line_id):
+                        # A done zero-valued inventory adjustment is historical
+                        # evidence, not an invitation to inject today's cost.
+                        manual = move._get_manual_value(in_qty, at_date)
+                        in_value = manual["value"] if manual["quantity"] else 0.0
+                    else:
+                        in_value = move._get_value(at_date=at_date)
                 if lot:
                     lot_qty = move._get_valued_qty(lot)
                     in_value = in_value * lot_qty / in_qty

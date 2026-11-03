@@ -1,6 +1,6 @@
 {
     "name": "THA Purchase Bill UoM Valuation Fix",
-    "version": "19.0.1.0.6",
+    "version": "19.0.1.0.7",
     "category": "Inventory/Inventory",
     "summary": "Convert billed quantities to stock units when valuing purchase receipts",
     "depends": ["purchase_stock"],

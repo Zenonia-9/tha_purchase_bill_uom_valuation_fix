@@ -73,14 +73,14 @@ class TestPurchaseBillUomValuation(AccountTestInvoicingCommon):
         with freeze_time("2026-08-15 06:00:00"):
             self.product.standard_price = 276
 
-    def _stock_move(self, quantity, when, outgoing=False):
+    def _stock_move(self, quantity, when, outgoing=False, source=None):
         supplier = self.env.ref("stock.stock_location_suppliers")
         destination = self.env.ref("stock.stock_location_customers")
         with freeze_time(when):
             move = self.env["stock.move"].create({
                 "product_id": self.product.id, "product_uom": self.unit.id,
                 "product_uom_qty": quantity, "company_id": self.env.company.id,
-                "location_id": self.warehouse.lot_stock_id.id if outgoing else supplier.id,
+                "location_id": self.warehouse.lot_stock_id.id if outgoing else (source or supplier).id,
                 "location_dest_id": destination.id if outgoing else self.warehouse.lot_stock_id.id,
             })
             move._action_confirm()
@@ -439,3 +439,26 @@ class TestPurchaseBillUomValuation(AccountTestInvoicingCommon):
         self.assertEqual(self.product.standard_price,
                          self.product._fields["standard_price"].convert_to_cache(expected, self.product))
         self.assertAlmostEqual(self.product._run_avco()[0], expected)
+
+    def test_dated_zero_inventory_adjustment_does_not_use_future_cost(self):
+        order, receipt, bill = self._purchase(uom=self.unit, quantity=8, billed=8, price=1000)
+        inventory = self.env["stock.location"].create({
+            "name": "Zero-value history regression", "usage": "inventory",
+            "company_id": self.env.company.id,
+        })
+        adjustment = self._stock_move(8, "2026-09-30 06:00:00", source=inventory)
+        adjustment.value = 0
+        later = self._stock_move(8, "2026-10-12 06:00:00")
+        later.value = 16000
+        # This reproduces a fixture with no manual cost history, as in live MB 0028.
+        self.env["product.value"].search([("product_id", "=", self.product.id)]).unlink()
+        self.product._update_standard_price()
+        self.assertEqual(self.product.standard_price, 1000)
+        cutoff = fields.Datetime.to_datetime("2026-09-30 17:29:59")
+        self.assertEqual(self.product._run_avco(at_date=cutoff), (500, 8000))
+        self.assertEqual(adjustment.value, 0)
+        self.env["product.value"].create({
+            "company_id": self.env.company.id,
+            "move_id": adjustment.id, "date": "2026-09-30 07:00:00", "value": 4000,
+        })
+        self.assertEqual(self.product._run_avco(at_date=cutoff), (750, 12000))
