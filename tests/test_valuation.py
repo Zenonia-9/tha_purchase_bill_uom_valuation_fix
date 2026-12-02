@@ -462,3 +462,36 @@ class TestPurchaseBillUomValuation(AccountTestInvoicingCommon):
             "move_id": adjustment.id, "date": "2026-09-30 07:00:00", "value": 4000,
         })
         self.assertEqual(self.product._run_avco(at_date=cutoff), (750, 12000))
+
+    def test_move_value_with_product_is_not_a_unit_cost_reset(self):
+        self._cost()
+        move = self._stock_move(10, "2026-09-30 06:00:00")
+        self.env["product.value"].create({
+            "company_id": self.env.company.id, "product_id": self.product.id,
+            "move_id": move.id, "date": "2026-09-30 07:00:00", "value": 500,
+        })
+        cutoff = fields.Datetime.to_datetime("2026-09-30 17:29:59")
+        self.assertEqual(self.product._run_avco(at_date=cutoff), (50, 500))
+
+    def test_october_negative_cutoff_replay_and_recorded_moves_differ(self):
+        opening = self._stock_move(326, "2026-09-30 06:00:00")
+        removal = self._stock_move(400, "2026-10-31 06:00:00", outgoing=True)
+        addition = self._stock_move(72, "2026-10-31 06:01:00")
+        november_first = self._stock_move(100, "2026-11-02 06:00:00")
+        november_second = self._stock_move(100, "2026-11-19 06:00:00")
+        removal.value = 7725132
+        for move, value in (
+            (opening, 5622570.34), (addition, 1390523.76),
+            (november_first, 2267980), (november_second, 2268000),
+        ):
+            self.env["product.value"].create({
+                "company_id": self.env.company.id, "move_id": move.id,
+                "date": move.date, "value": value,
+            })
+        cutoff = fields.Datetime.to_datetime("2026-10-31 17:29:59")
+        self.assertAlmostEqual(self.product._run_avco(at_date=cutoff)[1], 114234.79, places=2)
+        recorded = opening.value - removal.value + addition.value
+        self.assertAlmostEqual(recorded, -712037.90, places=2)
+        self.assertAlmostEqual(self.product._run_avco()[1], 2267980 * .98 + 2268000, places=2)
+        self.assertEqual(november_first.value, 2267980)
+        self.assertEqual(november_second.value, 2268000)

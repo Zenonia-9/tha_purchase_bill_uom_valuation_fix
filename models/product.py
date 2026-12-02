@@ -30,7 +30,10 @@ class ProductProduct(models.Model):
                 moves_domain & Domain(["|", ("is_out", "=", True), ("is_dropship", "=", True)]),
                 order="date, id",
             )
-        value_domain = Domain([("product_id", "=", self.id)])
+        value_domain = Domain([
+            ("product_id", "=", self.id), ("company_id", "=", self.env.company.id),
+            ("move_id", "=", False),
+        ])
         if lot:
             value_domain &= Domain(["|", ("lot_id", "=", lot.id), ("lot_id", "=", False)])
         else:
